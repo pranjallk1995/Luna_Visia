@@ -839,6 +839,56 @@ class CompanionImageRouteTests(ServerTestCase):
         self.assertEqual(response.status_code, 503)
 
 
+class CompanionHiddenImageRouteTests(ServerTestCase):
+    HEADERS = {"Authorization": f"Bearer {'c' * 32}"}
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.http = self.client().__enter__()
+
+    def tearDown(self) -> None:
+        self.http.__exit__(None, None, None)
+        super().tearDown()
+
+    def post(self, body: dict, headers: dict | None = None):
+        return self.http.post("/api/companion/hidden-images", json=body, headers=headers or self.HEADERS)
+
+    def test_requires_the_companion_token(self) -> None:
+        for headers in ({"X-Other": "1"}, {"Authorization": f"Bearer {'x' * 32}"}):
+            with self.subTest(headers):
+                self.assertEqual(self.post({"content_base64": png_payload("teal")}, headers).status_code, 401)
+
+    def test_stores_straight_into_the_hidden_vault_and_gives_no_link(self) -> None:
+        response = self.post({"name": "luna-2026-11-28", "content_base64": png_payload("teal"),
+                              "tags": ["luna socia"]})
+        body = response.json()
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual((body["status"], body["name"]), ("created", "luna-2026-11-28.png"))
+        self.assertIn("luna socia", body["tags"])
+        self.assertEqual(set(body), {"status", "name", "caption", "tags"})
+        self.assertTrue(self.repository.rows["luna-2026-11-28.png"]["hidden"])
+        self.assertNotIn("luna-2026-11-28.png", [row["name"] for row in self.repository.list()])
+
+    def test_the_same_bytes_again_are_the_same_hidden_image(self) -> None:
+        payload = {"name": "secret.png", "content_base64": png_payload("teal")}
+        first, second = self.post(payload).json(), self.post(payload).json()
+        self.assertEqual((second["status"], second["name"]), ("duplicate", first["name"]))
+        self.assertNotIn("public_url", second)
+
+    def test_a_visible_copy_stays_visible(self) -> None:
+        visible = self.http.post("/api/companion/images", json={"name": "shared.png", "content_base64": png_payload("teal")},
+                                 headers=self.HEADERS).json()
+        hidden = self.post({"name": "shared.png", "content_base64": png_payload("teal")}).json()
+        self.assertEqual(hidden["status"], "created")
+        self.assertNotEqual(hidden["name"], visible["name"])
+        self.assertFalse(self.repository.rows[visible["name"]]["hidden"])
+        self.assertTrue(self.repository.rows[hidden["name"]]["hidden"])
+
+    def test_takes_only_inline_bytes(self) -> None:
+        response = self.post({"image_url": "https://files.example.test/a.png"})
+        self.assertEqual(response.status_code, 400)
+
+
 class CompanionTagRouteTests(ServerTestCase):
     HEADERS = {"Authorization": f"Bearer {'c' * 32}"}
 

@@ -87,10 +87,10 @@ class ImageRepository(Repository):
             connection.execute(
                 f"""INSERT INTO image_metadata
                        (name, size_bytes, content_sha256, caption, tags,
-                        analysis_model, embedding, embedding_model, search_vector)
+                        analysis_model, embedding, embedding_model, search_vector, hidden)
                     VALUES (%(name)s, %(size_bytes)s, %(content_sha256)s,
                             %(caption)s, %(tags)s, %(analysis_model)s,
-                            %(embedding)s::vector, %(embedding_model)s, {vector})
+                            %(embedding)s::vector, %(embedding_model)s, {vector}, %(hidden)s)
                     ON CONFLICT (name) DO UPDATE SET
                         size_bytes = EXCLUDED.size_bytes,
                         content_sha256 = EXCLUDED.content_sha256,
@@ -188,11 +188,15 @@ class ImageRepository(Repository):
 
     def find_visible_by_content(self, content_sha256: str) -> Row | None:
         """Return the newest visible image with identical bytes, if any."""
+        return self.find_by_content(content_sha256, hidden=False)
+
+    def find_by_content(self, content_sha256: str, hidden: bool) -> Row | None:
+        """Return the newest visible or hidden image with identical bytes, if any."""
         return self.fetch_one(
             f"""SELECT {self.COLUMNS} FROM image_metadata
-                WHERE content_sha256 = %s AND hidden = false
+                WHERE content_sha256 = %s AND hidden = %s
                 ORDER BY updated_at DESC, name LIMIT 1""",
-            (content_sha256,),
+            (content_sha256, hidden),
         )
 
     def user_of_image_id(self, image_id: str) -> str | None:

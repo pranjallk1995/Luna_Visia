@@ -324,7 +324,20 @@ class VisiaHTTPRoutes:
         def tag(payload: dict[str, Any]) -> dict[str, Any]:
             return visible.tag_for_app(payload.get("image_ids"), payload.get("tags"))
 
+        def store_hidden(payload: dict[str, Any]) -> dict[str, Any]:
+            # Write-only: what was stored and its caption, never a link or the image itself.
+            source = self.sources.resolve(payload.get("content_base64"), None, None) if self.sources else None
+            if source is None:
+                raise RuntimeError("Image sources are not configured.")
+            name = payload.get("name")
+            if not isinstance(name, str) or not name.strip():
+                name = source.suggested_name
+            stored = self.service.visible.add_hidden(name, source.data, payload.get("tags") or [])
+            return {key: stored[key] for key in ("status", "message", "name", "caption", "tags") if key in stored}
+
         self.route("POST", "/api/companion/images", companion(store), 201)
+        # Luna Socia saves the owner's chat pictures into the Hidden Vault; nothing reads them back this way.
+        self.route("POST", "/api/companion/hidden-images", companion(store_hidden), 201)
         # Every app tags the Visia images it uses with its name, so Visia shows who uses what.
         self.route("POST", "/api/companion/images/tags", companion(tag))
 

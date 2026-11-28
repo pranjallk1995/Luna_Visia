@@ -27,7 +27,7 @@ class FakeImageRepository:
             **vars(record),
             "tags": list(record.tags),
             "updated_at": "test",
-            "hidden": previous.get("hidden", False),
+            "hidden": previous.get("hidden", record.hidden),
             "favorite": previous.get("favorite", False),
             "image_id": image_id,
             "public_url": f"{public_base_url}{PUBLIC_IMAGE_PATH}{image_id}",
@@ -89,11 +89,14 @@ class FakeImageRepository:
         return self.rows[name]["hidden"]
 
     def find_visible_by_content(self, content_sha256):
+        return self.find_by_content(content_sha256, hidden=False)
+
+    def find_by_content(self, content_sha256, hidden):
         return next(
             (
                 row
                 for row in self.rows.values()
-                if row["content_sha256"] == content_sha256 and not row["hidden"]
+                if row["content_sha256"] == content_sha256 and row["hidden"] == hidden
             ),
             None,
         )

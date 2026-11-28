@@ -27,6 +27,8 @@ class ImageRecord:
     analysis_model: str
     embedding: list[float] | None = None
     embedding_model: str | None = None
+    # A new image that goes straight into the Hidden Vault; an existing one keeps its side.
+    hidden: bool = False
 
 
 @dataclass(frozen=True)

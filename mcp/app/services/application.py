@@ -135,7 +135,7 @@ class ImageIndexer:
         """Analyze bytes, tagging replacements and AI-generated images."""
         return self.graph.run(data, modified)
 
-    def store(self, name: str, data: bytes, analysis: ImageAnalysis) -> Row:
+    def store(self, name: str, data: bytes, analysis: ImageAnalysis, hidden: bool = False) -> Row:
         record = ImageRecord(
             name=name,
             size_bytes=len(data),
@@ -145,6 +145,7 @@ class ImageIndexer:
             analysis_model=self.analyzer.model,
             embedding=analysis.embedding,
             embedding_model=self.embedder.model_name if analysis.embedding and self.embedder else None,
+            hidden=hidden,
         )
         return self.images.upsert(record, self.urls.base_url())
 
@@ -383,6 +384,32 @@ class VisibleImageService(ImageCollectionService):
         if requested_name and name != requested_name:
             result["requested_name"] = requested_name
         return result
+
+    def add_hidden(self, requested_name: str | None, data: bytes, tags: list[str] | None = None) -> dict[str, Any]:
+        """Store new bytes straight into the Hidden Vault, never visible for a moment, with extra tags.
+
+        Bytes identical to a hidden image are reported as that duplicate. Identical to a
+        visible image, they are stored again as a hidden copy: the visible one stays as it is.
+        """
+        tags = list(tags or [])
+        if not all(isinstance(tag, str) for tag in tags):
+            raise ValueError("tags must be a list of strings.")
+        detected = self.decoder.detect_format(data)
+        duplicate = self.images.find_by_content(hashlib.sha256(data).hexdigest(), hidden=True)
+        if duplicate is not None:
+            return {"status": "duplicate", "message": f"This image is already hidden as {duplicate['name']!r}.",
+                    **duplicate}
+        name = self.storage.available_name(self.decoder.name_for(requested_name, detected))
+        self.decoder.validate(name, data)
+        analysis = self.indexer.analyze(data)
+        path = self.storage.path(name)
+        with self.storage.writing(path, data):
+            stored = self.indexer.store(name, data, analysis, hidden=True)
+        if tags:
+            stored = self.images.update_metadata(
+                name, stored["caption"], self.rules.with_tags(stored["tags"], tags), hidden=True
+            )
+        return {"status": "created", **stored}
 
     # Tags that say what an image is or who uses it; never dropped to make room for another.
     KEPT_TAGS = frozenset({ImageIndexer.AI_INFO_TAG, ImageIndexer.AI_MODIFIED_TAG})
