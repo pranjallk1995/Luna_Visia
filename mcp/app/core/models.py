@@ -29,6 +29,8 @@ class ImageRecord:
     embedding_model: str | None = None
     # A new image that goes straight into the Hidden Vault; an existing one keeps its side.
     hidden: bool = False
+    # The pixel hash that tells a re-saved copy of this image (core/copies.py).
+    pixel_hash: bytes | None = None
 
 
 @dataclass(frozen=True)

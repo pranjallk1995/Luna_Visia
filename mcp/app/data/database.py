@@ -51,6 +51,8 @@ ALTER TABLE image_metadata DROP COLUMN IF EXISTS signature_sha;
 CREATE EXTENSION IF NOT EXISTS vector;
 ALTER TABLE image_metadata ADD COLUMN IF NOT EXISTS embedding vector(__EMBEDDING_DIMENSIONS__);
 ALTER TABLE image_metadata ADD COLUMN IF NOT EXISTS embedding_model text;
+-- A 256-bit difference hash of the image's pixels, to tell a re-saved copy of a stored image (core/copies.py).
+ALTER TABLE image_metadata ADD COLUMN IF NOT EXISTS pixel_hash bytea;
 CREATE INDEX IF NOT EXISTS image_metadata_embedding_idx
     ON image_metadata USING hnsw (embedding vector_cosine_ops);
 CREATE INDEX IF NOT EXISTS image_metadata_search_idx

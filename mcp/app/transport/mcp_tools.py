@@ -386,6 +386,27 @@ class VisiaMCPTools:
             """
             return await offload(upload, name, content_base64, image_url, file)
 
+        def copies(content_base64=None, image_url=None, file=None) -> dict[str, Any]:
+            source = sources.resolve(content_base64, image_url, file.model_dump() if file else None)
+            return visible.copies(source.data)
+
+        @server.tool(meta=FILE_PARAMS_META)
+        async def check_image_exists(
+            file: FileInput = None,
+            image_url: str | None = None,
+            content_base64: str | None = None,
+        ) -> dict[str, Any]:
+            """Check whether an image is already in Luna Visia before adding it.
+
+            Provide exactly one source, as for upload_image. "same" lists stored images that
+            are this picture: identical bytes, or the same picture saved differently (resized,
+            re-compressed, brightened), found by a pixel hash. "exists" is true when "same" has
+            any. "alike" lists others that only look like it (a crop, another shot of the same
+            scene), by SigLIP 2 similarity, closest first: judge those from their captions or
+            with view_image. Only visible images are checked.
+            """
+            return await offload(copies, content_base64, image_url, file)
+
         @server.tool()
         async def add_image(name: str, content_base64: str) -> dict[str, Any]:
             """Add a small image from Base64. Prefer upload_image for attachments and URLs."""

@@ -19,12 +19,15 @@ class FakeImageRepository:
 
     def __init__(self) -> None:
         self.rows = {}
+        # Pixel hashes by name, apart from the rows, as the real repository never returns them with a row.
+        self.hashes = {}
 
     def upsert(self, record, public_base_url):
+        self.hashes[record.name] = record.pixel_hash
         previous = self.rows.get(record.name, {})
         image_id = previous.get("image_id", f"image-{len(self.rows) + 1}")
         row = {
-            **vars(record),
+            **{key: value for key, value in vars(record).items() if key != "pixel_hash"},
             "tags": list(record.tags),
             "updated_at": "test",
             "hidden": previous.get("hidden", record.hidden),
@@ -90,6 +93,25 @@ class FakeImageRepository:
 
     def find_visible_by_content(self, content_sha256):
         return self.find_by_content(content_sha256, hidden=False)
+
+    def pixel_hashes(self, hidden):
+        return [{**row, "pixel_hash": self.hashes.get(name)} for name, row in sorted(self.rows.items()) if row["hidden"] == hidden]
+
+    def save_pixel_hash(self, name, value):
+        self.hashes[name] = value
+
+    def looks_alike(self, embedding, model, hidden, floor, limit):
+        import math
+
+        def cosine(a, b):
+            return sum(x * y for x, y in zip(a, b)) / (math.hypot(*a) * math.hypot(*b))
+
+        scored = [
+            {**row, "similarity": cosine(embedding, row["embedding"])}
+            for row in self.rows.values()
+            if row["hidden"] == hidden and row.get("embedding") and row.get("embedding_model") == model
+        ]
+        return sorted([row for row in scored if row["similarity"] >= floor], key=lambda row: -row["similarity"])[:limit]
 
     def find_by_content(self, content_sha256, hidden):
         return next(

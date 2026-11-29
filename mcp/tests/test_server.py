@@ -427,6 +427,78 @@ class MCPToolTests(ServerTestCase):
             self.call("fetch_images", {"names": ["one.png"], "delivery": "zip"})
 
 
+def picture(seed: int = 1, size=(240, 160), quality: int | None = None, scale: float = 1.0, bright: float = 1.0) -> bytes:
+    """A detailed test picture: random shapes, the same for one seed; optionally resized, re-compressed, brightened."""
+    import io
+    import random
+
+    from PIL import Image, ImageDraw, ImageEnhance
+
+    chance = random.Random(seed)
+    image = Image.new("RGB", size, (chance.randrange(256), chance.randrange(256), chance.randrange(256)))
+    draw = ImageDraw.Draw(image)
+    for _ in range(40):
+        x, y = chance.randrange(size[0]), chance.randrange(size[1])
+        draw.ellipse((x, y, x + chance.randrange(10, 80), y + chance.randrange(10, 60)),
+                     fill=(chance.randrange(256), chance.randrange(256), chance.randrange(256)))
+    if scale != 1.0:
+        image = image.resize((int(size[0] * scale), int(size[1] * scale)))
+    if bright != 1.0:
+        image = ImageEnhance.Brightness(image).enhance(bright)
+    buffer = io.BytesIO()
+    image.save(buffer, "JPEG" if quality else "PNG", **({"quality": quality} if quality else {}))
+    return buffer.getvalue()
+
+
+class CopyCheckTests(ServerTestCase):
+    def check(self, data: bytes) -> dict:
+        return self.call("check_image_exists", {"content_base64": base64.b64encode(data).decode()})
+
+    def test_the_same_picture_is_found_however_it_was_saved(self) -> None:
+        self.call("upload_image", {"name": "beach.png", "content_base64": base64.b64encode(picture(1)).decode()})
+        for label, copy in (("identical", picture(1)), ("re-compressed", picture(1, quality=50)),
+                            ("half size", picture(1, scale=0.5, quality=85)), ("brighter", picture(1, bright=1.2))):
+            with self.subTest(label):
+                result = self.check(copy)
+                self.assertTrue(result["exists"])
+                self.assertEqual([item["name"] for item in result["same"]], ["beach.png"])
+                self.assertIn("public_url", result["same"][0])
+        self.assertEqual(self.check(picture(1))["same"][0]["how"], "identical bytes")
+        self.assertEqual(self.check(picture(1, quality=50))["same"][0]["how"], "same picture, saved differently")
+
+    def test_a_different_picture_is_not_the_same_but_may_look_alike(self) -> None:
+        self.call("upload_image", {"name": "beach.png", "content_base64": base64.b64encode(picture(1)).decode()})
+        result = self.check(picture(2))
+        self.assertFalse(result["exists"])
+        self.assertEqual(result["same"], [])
+        # The fake embedder compares average colours, so the alike list is the embedding's call, not the hash's.
+        self.assertTrue(all("similarity" in item for item in result["alike"]))
+
+    def test_flat_images_are_the_same_only_when_identical(self) -> None:
+        self.call("upload_image", {"name": "red.png", "content_base64": png_payload("red", (40, 30))})
+        self.assertFalse(self.check(base64.b64decode(png_payload("blue", (40, 30))))["exists"])
+        self.assertTrue(self.check(base64.b64decode(png_payload("red", (40, 30))))["exists"])
+
+    def test_hidden_images_are_not_checked_through_the_tool(self) -> None:
+        self.http_post_hidden(picture(3))
+        self.assertFalse(self.check(picture(3))["exists"])
+
+    def test_a_resaved_copy_is_not_hidden_twice(self) -> None:
+        first = self.http_post_hidden(picture(4)).json()
+        again = self.http_post_hidden(picture(4, quality=60)).json()
+        self.assertEqual((again["status"], again["name"]), ("duplicate", first["name"]))
+        self.assertEqual(set(again), {"status", "message", "name", "caption"})
+        other = self.http_post_hidden(picture(5)).json()
+        self.assertEqual(other["status"], "created")
+
+    def http_post_hidden(self, data: bytes):
+        if not hasattr(self, "http"):
+            self.http = self.client().__enter__()
+            self.addCleanup(self.http.__exit__, None, None, None)
+        return self.http.post("/api/companion/hidden-images", json={"content_base64": base64.b64encode(data).decode()},
+                              headers={"Authorization": f"Bearer {'c' * 32}"})
+
+
 class LowercaseTagToolTests(ServerTestCase):
     """MCP tools reject capitalized tags instead of silently lowercasing them."""
 

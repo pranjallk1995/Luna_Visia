@@ -26,6 +26,8 @@ back a ZIP. Select it for the sharper video.</em></p>
   descriptions together.
 - **Hidden images** behind your hidden-items PIN, kept out of every gallery, search and tool.
 - **Favourites** for the images you return to.
+- **Knows what it already has:** a resized or re-compressed copy of a stored picture is spotted, and your
+  assistant can check before adding one.
 
 <p align="center">
   <img src="docs/assets/luna-visia-image-view.png" alt="Luna Visia's full-size image view with the image's description, tags and details" width="900">

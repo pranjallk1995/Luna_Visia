@@ -19,6 +19,7 @@ from app.services.inspection import ImageInspector
 from app.integrations.embeddings import EmbeddingUnavailableError, SiglipEmbedder
 from app.services.media import ImagePayloadDecoder, PreviewRenderer
 from app.services.showcase import ShowcaseSorter
+from app.core.copies import ALIKE_LIMIT, LOOKS_ALIKE, pixel_hash, same_picture
 from app.core.models import ImageAnalysis, ImageRecord, MetadataChange, MetadataRules
 from app.data.repositories import ImageRepository, PublicURLRepository, Row
 from app.data.storage import ImageStorage
@@ -146,6 +147,7 @@ class ImageIndexer:
             embedding=analysis.embedding,
             embedding_model=self.embedder.model_name if analysis.embedding and self.embedder else None,
             hidden=hidden,
+            pixel_hash=pixel_hash(data),
         )
         return self.images.upsert(record, self.urls.base_url())
 
@@ -385,20 +387,74 @@ class VisibleImageService(ImageCollectionService):
             result["requested_name"] = requested_name
         return result
 
+    def copies(self, data: bytes, hidden: bool = False) -> dict[str, Any]:
+        """Whether these bytes are already stored among the visible (or hidden) images.
+
+        ``same`` lists stored images that are this picture: identical bytes, or the same
+        picture resized, re-compressed or brightened (a near-identical pixel hash). ``alike``
+        lists others that look like it by their SigLIP 2 embedding, such as a crop or
+        another shot of the same scene, for a person to judge; it is empty without a GPU.
+        """
+        self.decoder.detect_format(data)
+        same = self._same_pictures(data, hidden)
+        alike: list[dict[str, Any]] = []
+        note = None
+        embedder = self.indexer.embedder
+        if embedder is not None:
+            try:
+                embedding = embedder.embed_image(data)
+                taken = {item["name"] for item in same}
+                alike = [
+                    {**self._copy_fields(row, hidden), "similarity": round(float(row["similarity"]), 3)}
+                    for row in self.images.looks_alike(embedding, embedder.model_name, hidden, LOOKS_ALIKE, ALIKE_LIMIT + len(taken))
+                    if row["name"] not in taken
+                ][:ALIKE_LIMIT]
+            except EmbeddingUnavailableError as error:
+                note = f"Look-alikes were not checked: {error}"
+        result = {"exists": bool(same), "same": same, "alike": alike}
+        return {**result, "note": note} if note else result
+
+    def _same_pictures(self, data: bytes, hidden: bool) -> list[dict[str, Any]]:
+        """Stored visible (or hidden) images that are this picture: identical bytes first, then near-identical pixels."""
+        same: list[dict[str, Any]] = []
+        exact = self.images.find_by_content(hashlib.sha256(data).hexdigest(), hidden=hidden)
+        if exact is not None:
+            same.append({**self._copy_fields(exact, hidden), "how": "identical bytes"})
+        mine = pixel_hash(data)
+        for row in self.images.pixel_hashes(hidden):
+            stored = row["pixel_hash"]
+            if stored is None:
+                # Stored before pixel hashes existed: made now, once.
+                try:
+                    stored = pixel_hash(self.storage.existing_path(row["name"]).read_bytes())
+                except (OSError, ValueError):
+                    continue
+                self.images.save_pixel_hash(row["name"], stored)
+            if row["name"] != (exact or {}).get("name") and same_picture(mine, bytes(stored)):
+                same.append({**self._copy_fields(row, hidden), "how": "same picture, saved differently"})
+        return same
+
+    @staticmethod
+    def _copy_fields(row: Row, hidden: bool) -> dict[str, Any]:
+        """What a match shows: a hidden image only by name, never by link."""
+        fields = ("name", "caption") if hidden else ("name", "image_id", "public_url", "caption")
+        return {key: (str(row[key]) if key == "image_id" else row[key]) for key in fields if key in row}
+
     def add_hidden(self, requested_name: str | None, data: bytes, tags: list[str] | None = None) -> dict[str, Any]:
         """Store new bytes straight into the Hidden Vault, never visible for a moment, with extra tags.
 
-        Bytes identical to a hidden image are reported as that duplicate. Identical to a
-        visible image, they are stored again as a hidden copy: the visible one stays as it is.
+        The same picture as a hidden image (identical bytes, or saved differently: resized,
+        re-compressed) is reported as that duplicate. The same as a visible image, it is
+        stored again as a hidden copy: the visible one stays as it is.
         """
         tags = list(tags or [])
         if not all(isinstance(tag, str) for tag in tags):
             raise ValueError("tags must be a list of strings.")
         detected = self.decoder.detect_format(data)
-        duplicate = self.images.find_by_content(hashlib.sha256(data).hexdigest(), hidden=True)
-        if duplicate is not None:
-            return {"status": "duplicate", "message": f"This image is already hidden as {duplicate['name']!r}.",
-                    **duplicate}
+        # The same picture, even saved differently (resized, re-compressed), is not hidden twice.
+        same = self._same_pictures(data, hidden=True)
+        if same:
+            return {"status": "duplicate", "message": f"This picture is already hidden as {same[0]['name']!r}.", **same[0]}
         name = self.storage.available_name(self.decoder.name_for(requested_name, detected))
         self.decoder.validate(name, data)
         analysis = self.indexer.analyze(data)

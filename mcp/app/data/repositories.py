@@ -87,10 +87,10 @@ class ImageRepository(Repository):
             connection.execute(
                 f"""INSERT INTO image_metadata
                        (name, size_bytes, content_sha256, caption, tags,
-                        analysis_model, embedding, embedding_model, search_vector, hidden)
+                        analysis_model, embedding, embedding_model, search_vector, hidden, pixel_hash)
                     VALUES (%(name)s, %(size_bytes)s, %(content_sha256)s,
                             %(caption)s, %(tags)s, %(analysis_model)s,
-                            %(embedding)s::vector, %(embedding_model)s, {vector}, %(hidden)s)
+                            %(embedding)s::vector, %(embedding_model)s, {vector}, %(hidden)s, %(pixel_hash)s)
                     ON CONFLICT (name) DO UPDATE SET
                         size_bytes = EXCLUDED.size_bytes,
                         content_sha256 = EXCLUDED.content_sha256,
@@ -100,6 +100,7 @@ class ImageRepository(Repository):
                         embedding = EXCLUDED.embedding,
                         embedding_model = EXCLUDED.embedding_model,
                         search_vector = EXCLUDED.search_vector,
+                        pixel_hash = EXCLUDED.pixel_hash,
                         updated_at = now()""",
                 {**asdict(record), "embedding": vector_literal(record.embedding)},
             )
@@ -189,6 +190,28 @@ class ImageRepository(Repository):
     def find_visible_by_content(self, content_sha256: str) -> Row | None:
         """Return the newest visible image with identical bytes, if any."""
         return self.find_by_content(content_sha256, hidden=False)
+
+    def pixel_hashes(self, hidden: bool) -> list[Row]:
+        """Every visible or hidden image's name, image_id and pixel hash (None where none was made yet)."""
+        return self.fetch_all(
+            "SELECT name, image_id, public_url, caption, pixel_hash FROM image_metadata WHERE hidden = %s ORDER BY name",
+            (hidden,),
+        )
+
+    def save_pixel_hash(self, name: str, value: bytes) -> None:
+        with self.database.connect() as connection:
+            connection.execute("UPDATE image_metadata SET pixel_hash = %s WHERE name = %s", (value, name))
+
+    def looks_alike(self, embedding: list[float], model: str, hidden: bool, floor: float, limit: int) -> list[Row]:
+        """Visible or hidden images whose embedding is at least ``floor`` close to this one, closest first."""
+        return self.fetch_all(
+            """SELECT name, image_id, public_url, caption, 1 - (embedding <=> %s::vector) AS similarity
+               FROM image_metadata
+               WHERE hidden = %s AND embedding IS NOT NULL AND embedding_model = %s
+                 AND 1 - (embedding <=> %s::vector) >= %s
+               ORDER BY similarity DESC, name LIMIT %s""",
+            (vector_literal(embedding), hidden, model, vector_literal(embedding), floor, limit),
+        )
 
     def find_by_content(self, content_sha256: str, hidden: bool) -> Row | None:
         """Return the newest visible or hidden image with identical bytes, if any."""
