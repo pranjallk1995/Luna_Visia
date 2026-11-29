@@ -58,6 +58,8 @@ Other Luna apps keep their pictures here, tagged with the app's name: food photo
 [Luna Vibia](https://github.com/pranjallk1995/Luna_Vibia), and room and light pictures for
 [Luna Lumia](https://github.com/pranjallk1995/Luna_Lumia). They store them with the private
 `LUNAVISIA_COMPANION_TOKEN`; see [Getting started](https://github.com/pranjallk1995/Luna_Visia/wiki/Getting-Started).
+[Luna Socia](https://github.com/pranjallk1995/Luna_Socia) can keep a chat picture among your hidden images, through
+a route that only takes pictures in and never reads them back.
 
 ## Documentation
 
