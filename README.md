@@ -76,7 +76,7 @@ The [wiki](https://github.com/pranjallk1995/Luna_Visia/wiki) has the full refere
 | [Development](https://github.com/pranjallk1995/Luna_Visia/wiki/Development) | Project structure, modules, tests |
 | [Operations](https://github.com/pranjallk1995/Luna_Visia/wiki/Operations) | The database UI |
 
-The UI follows [UI_STYLE_GUIDE.md](UI_STYLE_GUIDE.md).
+The UI follows the shared [Luna UI style guide](https://github.com/pranjallk1995/Luna_Sentia/blob/main/UI_STYLE_GUIDE.md) in Luna Sentia.
 
 ## Releases and development
 
