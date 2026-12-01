@@ -1,6 +1,8 @@
 """REST routes used by the Luna Visia Streamlit interface and public image links."""
 
-from collections.abc import Awaitable, Callable
+import inspect
+
+from collections.abc import Callable
 from typing import Any
 
 import anyio
@@ -17,7 +19,15 @@ from app.integrations.remote import ImageSourceResolver
 from app.services.application import VisiaService
 from app.services.uploads import UploadLinkNotFound
 
-Handler = Callable[[Request], Awaitable[Any]]
+
+async def answer(handler, request):
+    """A route's answer: a plain handler runs on the event loop as it is, a coroutine handler is awaited."""
+    result = handler(request)
+    return await result if inspect.isawaitable(result) else result
+
+
+# A route handler: a plain function, or a coroutine function when it awaits something.
+Handler = Callable[[Request], Any]
 class VisiaHTTPRoutes:
     """Translate HTTP requests into service calls and results into JSON."""
 
@@ -106,7 +116,7 @@ class VisiaHTTPRoutes:
                     rejection = self.authenticator.rejection(request)
                     if rejection is not None:
                         return rejection
-                result = await handler(request)
+                result = await answer(handler, request)
                 if isinstance(result, Response):
                     return result
                 return JSONResponse(result, status_code=status)
@@ -126,10 +136,10 @@ class VisiaHTTPRoutes:
         self._register_companion_images()
         self._register_hidden_images()
 
-    async def health(self, request: Request) -> dict:
+    def health(self, request: Request) -> dict:
         return {"status": "ok", "service": "luna-visia"}
 
-    async def models(self, request: Request) -> dict:
+    def models(self, request: Request) -> dict:
         """For Luna Sentia's model monitor: the models this app runs itself, outside Ollama.
 
         They run on the home's GPU, so only the owner sees them.
@@ -140,19 +150,19 @@ class VisiaHTTPRoutes:
     def _register_icons(self) -> None:
         branding = self.branding
 
-        async def favicon(request: Request):
+        def favicon(request: Request):
             return FileResponse(
                 branding.favicon_path(), media_type="image/x-icon", headers=self.ICON_HEADERS
             )
 
-        async def icon(request: Request):
+        def icon(request: Request):
             return FileResponse(
                 branding.icon_path(self.name(request)),
                 media_type="image/png",
                 headers=self.ICON_HEADERS,
             )
 
-        async def home(request: Request):
+        def home(request: Request):
             return HTMLResponse(branding.home_page(), headers=self.ICON_HEADERS)
 
         self.route("GET", "/", home)
@@ -162,7 +172,7 @@ class VisiaHTTPRoutes:
     def _register_images(self) -> None:
         visible = self.service.visible
 
-        async def metadata(request: Request):
+        def metadata(request: Request):
             return {"images": visible.list()}
 
         async def embedded_metadata(request: Request):
@@ -174,7 +184,7 @@ class VisiaHTTPRoutes:
                 return JSONResponse({"error": f"Visible image {name!r} was not found."}, status_code=404)
             return described["images"][0]["embedded"]
 
-        async def public_image(request: Request):
+        def public_image(request: Request):
             identifier = self.name(request)
             # An unknown identifier may be a filename from an old link: only the owner's work.
             with tenancy.acting_as(visible.images.user_of_image_id(identifier) or tenancy.OWNER):
@@ -194,7 +204,7 @@ class VisiaHTTPRoutes:
             )
             return {"status": "created", **created}
 
-        async def delete(request: Request):
+        def delete(request: Request):
             return visible.remove(self.name(request))
 
         async def rename(request: Request):
@@ -229,7 +239,7 @@ class VisiaHTTPRoutes:
     def _register_downloads(self) -> None:
         downloads = self.service.downloads
 
-        async def download(request: Request):
+        def download(request: Request):
             try:
                 ticket, path = downloads.archive(request.path_params["token"])
             except FileNotFoundError as error:
@@ -344,7 +354,7 @@ class VisiaHTTPRoutes:
     def _register_favorites(self) -> None:
         visible = self.service.visible
 
-        async def favorites(request: Request):
+        def favorites(request: Request):
             return {"images": visible.favorites()}
 
         async def update_favorites(request: Request):
@@ -360,7 +370,7 @@ class VisiaHTTPRoutes:
     def _register_hidden_images(self) -> None:
         hidden = self.service.hidden
 
-        async def images(request: Request):
+        def images(request: Request):
             return {"images": hidden.list()}
 
         async def update_metadata(request: Request):
