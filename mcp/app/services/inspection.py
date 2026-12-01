@@ -66,32 +66,44 @@ class CBORDecoder:
         initial = self._take(1)[0]
         major, info = initial >> 5, initial & 0x1F
         if major == 7:
-            if info == 31:
-                return self.BREAK
-            if info in (25, 26, 27):
-                size = 1 << (info - 24)
-                raw = self._take(size)
-                return struct.unpack({2: ">e", 4: ">f", 8: ">d"}[size], raw)[0]
-            return {20: False, 21: True, 22: None, 23: None}.get(info, info)
+            return self._simple(info)
         argument = self._argument(info)
         if major == 0:
             return argument
         if major == 1:
             return -1 - argument
+        if major in (2, 3):
+            return self._string(major, argument)
+        if major in (4, 5):
+            return self._collection(major, argument)
+        return self.item()  # Major type 6: a semantic tag around one item.
+
+    def _simple(self, info: int) -> Any:
+        """Major type 7: a float, true, false, null, or the end of an indefinite item."""
+        if info == 31:
+            return self.BREAK
+        if info in (25, 26, 27):
+            size = 1 << (info - 24)
+            raw = self._take(size)
+            return struct.unpack({2: ">e", 4: ">f", 8: ">d"}[size], raw)[0]
+        return {20: False, 21: True, 22: None, 23: None}.get(info, info)
+
+    def _string(self, major: int, argument: int | None) -> bytes | str:
+        """Major types 2 and 3: bytes and text, of known length or in chunks."""
         if major == 2:
             return b"".join(self._until_break()) if argument is None else self._take(argument)
-        if major == 3:
-            if argument is None:
-                return "".join(self._until_break())
-            return self._take(argument).decode("utf-8", "replace")
+        if argument is None:
+            return "".join(self._until_break())
+        return self._take(argument).decode("utf-8", "replace")
+
+    def _collection(self, major: int, argument: int | None) -> list | dict:
+        """Major types 4 and 5: arrays and maps, of known length or until a break."""
         if major == 4:
             return self._until_break() if argument is None else [self.item() for _ in range(argument)]
-        if major == 5:
-            if argument is None:
-                flat = self._until_break()
-                return dict(zip(flat[::2], flat[1::2]))
-            return {self.item(): self.item() for _ in range(argument)}
-        return self.item()  # Major type 6: a semantic tag around one item.
+        if argument is None:
+            flat = self._until_break()
+            return dict(zip(flat[::2], flat[1::2]))
+        return {self.item(): self.item() for _ in range(argument)}
 
 
 class C2PAReader:
@@ -224,6 +236,27 @@ class C2PAReader:
         return cls.agent(info) or claim.get("claim_generator")
 
     @classmethod
+    def actions(cls, content: list) -> list[Row]:
+        """The actions the manifest's c2pa.actions assertions record."""
+        assertions_box = next(
+            (body for kind, body in content if kind == "jumb" and cls.superbox(body)[0] == "c2pa.assertions"),
+            None,
+        )
+        assertions = cls.labeled(assertions_box) if assertions_box else {}
+        return [
+            {
+                "action": action.get("action"),
+                "when": action.get("when"),
+                "software_agent": cls.agent(action.get("softwareAgent")),
+                "digital_source_type": cls.source_type(action.get("digitalSourceType")),
+            }
+            for key, assertion in assertions.items()
+            if key.startswith("c2pa.actions")
+            for action in (cls.cbor(assertion) or {}).get("actions", [])
+            if isinstance(action, dict)
+        ]
+
+    @classmethod
     def read(cls, data: bytes) -> Row | None:
         """Summarize the active manifest: who produced it and how the image was made."""
         store = cls.jumbf(data)
@@ -250,25 +283,7 @@ class C2PAReader:
                 summary["claim_generator"] = cls.generator(claim)
                 if claim.get("dc:title"):
                     summary["title"] = claim["dc:title"]
-            actions = []
-            assertions_box = next(
-                (body for kind, body in content if kind == "jumb" and cls.superbox(body)[0] == "c2pa.assertions"),
-                None,
-            )
-            assertions = cls.labeled(assertions_box) if assertions_box else {}
-            for key, assertion in assertions.items():
-                if not key.startswith("c2pa.actions"):
-                    continue
-                for action in (cls.cbor(assertion) or {}).get("actions", []):
-                    if isinstance(action, dict):
-                        actions.append(
-                            {
-                                "action": action.get("action"),
-                                "when": action.get("when"),
-                                "software_agent": cls.agent(action.get("softwareAgent")),
-                                "digital_source_type": cls.source_type(action.get("digitalSourceType")),
-                            }
-                        )
+            actions = cls.actions(content)
             summary["actions"] = [
                 {key: value for key, value in action.items() if value is not None} for action in actions
             ]
@@ -365,20 +380,25 @@ class ImageInspector:
                 signals.append(f"C2PA {action.get('action', 'action')} by {agent}: {action['digital_source_type']}")
         if xmp.get("digital_source_type") in AI_SOURCE_TYPES:
             signals.append(f"XMP digital source type: {xmp['digital_source_type']}")
-        for source, value in (
-            ("EXIF Software", exif.get("Software")),
-            ("XMP CreatorTool", xmp.get("creator_tool")),
-            ("PNG Software", text.get("Software")),
-        ):
-            if value and AI_GENERATOR_PATTERN.search(value):
-                signals.append(f"{source}: {value}")
+        signals += [
+            f"{source}: {value}"
+            for source, value in (
+                ("EXIF Software", exif.get("Software")),
+                ("XMP CreatorTool", xmp.get("creator_tool")),
+                ("PNG Software", text.get("Software")),
+            )
+            if value and AI_GENERATOR_PATTERN.search(value)
+        ]
         keys = sorted(AI_TEXT_KEYS & set(text))
         if keys:
             signals.append(f"Diffusion generation parameters in text chunks: {', '.join(keys)}")
         if not signals and c2pa and "parse_error" in c2pa:
-            marker = next((name for name in AI_SOURCE_TYPES if name.encode() in data), None)
-            if marker:
-                signals.append(f"C2PA manifest marks the image as {marker}")
+            # An undecodable manifest: look for a source type's name in the raw bytes.
+            signals += [
+                f"C2PA manifest marks the image as {name}"
+                for name in AI_SOURCE_TYPES
+                if name.encode() in data
+            ][:1]
         return signals
 
     def inspect(self, data: bytes) -> Row:

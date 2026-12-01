@@ -154,6 +154,25 @@ class ImageIndexer:
         )
         return self.images.upsert(record, self.urls.base_url())
 
+    def _tag_ai_generated(self, name: str, data: bytes, existing: Row) -> bool:
+        """Add the ``ai info`` tag to a current record whose file says it is AI-generated."""
+        if self.AI_INFO_TAG in existing["tags"] or not self.inspector.is_ai_generated(data):
+            return False
+        self.images.update_metadata(
+            name,
+            existing["caption"],
+            self.rules.with_tags(existing["tags"], [self.AI_INFO_TAG]),
+            hidden=existing["hidden"],
+        )
+        return True
+
+    def _embed_if_stale(self, name: str, data: bytes, existing: Row) -> bool:
+        """Embed a current record again when its embedding came from another model."""
+        if not self.embedder or existing.get("embedding_model") == self.embedder.model_name:
+            return False
+        self.images.save_embedding(name, self.embedder.embed_image(data), self.embedder.model_name)
+        return True
+
     def backfill(self) -> dict[str, Any]:
         """Analyze unindexed, changed, or other-model files while skipping current records.
 
@@ -176,22 +195,12 @@ class ImageIndexer:
                 and existing["analysis_model"] == self.analyzer.model
             ):
                 skipped += 1
-                if self.AI_INFO_TAG not in existing["tags"] and self.inspector.is_ai_generated(data):
-                    self.images.update_metadata(
-                        path.name,
-                        existing["caption"],
-                        self.rules.with_tags(existing["tags"], [self.AI_INFO_TAG]),
-                        hidden=existing["hidden"],
-                    )
+                if self._tag_ai_generated(path.name, data, existing):
                     ai_tagged.append(path.name)
-                if self.embedder and embedding_error is None and (
-                    existing.get("embedding_model") != self.embedder.model_name
-                ):
+                if embedding_error is None:
                     try:
-                        self.images.save_embedding(
-                            path.name, self.embedder.embed_image(data), self.embedder.model_name
-                        )
-                        embedded.append(path.name)
+                        if self._embed_if_stale(path.name, data, existing):
+                            embedded.append(path.name)
                     except EmbeddingUnavailableError as error:
                         embedding_error = str(error)
                 continue

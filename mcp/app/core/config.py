@@ -7,6 +7,12 @@ from typing import ClassVar
 from urllib.parse import urlparse
 
 
+def refuse(problem: bool, message: str) -> None:
+    """Stop at start-up with ``message`` when a setting has ``problem``."""
+    if problem:
+        raise RuntimeError(message)
+
+
 @dataclass(frozen=True)
 class AppConfig:
     """Immutable backend settings loaded from environment variables."""
@@ -116,15 +122,12 @@ class AppConfig:
     def from_env(cls) -> "AppConfig":
         """Build and validate backend configuration from the environment."""
         database_url = os.getenv("DATABASE_URL", "").strip()
-        if not database_url:
-            raise RuntimeError("DATABASE_URL is required.")
+        refuse(not database_url, "DATABASE_URL is required.")
         ollama_url = os.getenv("OLLAMA_URL", "http://luna-sentia-ollama:11434").rstrip("/")
         parsed = urlparse(ollama_url)
-        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-            raise RuntimeError("OLLAMA_URL must be a valid HTTP(S) URL.")
+        refuse(parsed.scheme not in {"http", "https"} or not parsed.netloc, "OLLAMA_URL must be a valid HTTP(S) URL.")
         vision_model = os.getenv("VISION_MODEL", "huihui_ai/qwen3-vl-abliterated:8b-instruct").strip()
-        if not vision_model:
-            raise RuntimeError("VISION_MODEL cannot be blank.")
+        refuse(not vision_model, "VISION_MODEL cannot be blank.")
         image_dir = Path(os.getenv("IMAGE_DIR", "/data/images"))
         public_base_url = (
             (
@@ -137,29 +140,30 @@ class AppConfig:
         )
         if public_base_url:
             public_url = urlparse(public_base_url)
-            if public_url.scheme != "https" or not public_url.netloc:
-                raise RuntimeError(
-                    "LUNAVISIA_PUBLIC_BASE_URL must be a valid HTTPS URL."
-                )
+            refuse(
+                public_url.scheme != "https" or not public_url.netloc,
+                "LUNAVISIA_PUBLIC_BASE_URL must be a valid HTTPS URL.",
+            )
         api_token = os.getenv("LUNAVISIA_API_TOKEN", "").strip()
-        if len(api_token) < 32:
-            raise RuntimeError(
-                "LUNAVISIA_API_TOKEN must contain at least 32 characters."
-            )
+        refuse(len(api_token) < 32, "LUNAVISIA_API_TOKEN must contain at least 32 characters.")
         companion_token = os.getenv("LUNAVISIA_COMPANION_TOKEN", "").strip()
-        if companion_token and len(companion_token) < 32:
-            raise RuntimeError(
-                "LUNAVISIA_COMPANION_TOKEN must contain at least 32 characters."
-            )
+        refuse(
+            companion_token and len(companion_token) < 32,
+            "LUNAVISIA_COMPANION_TOKEN must contain at least 32 characters.",
+        )
         mcp_public_url = os.getenv("MCP_PUBLIC_URL", "").strip().rstrip("/")
         if mcp_public_url:
             parsed_public_url = urlparse(mcp_public_url)
             local = parsed_public_url.scheme == "http" and parsed_public_url.hostname in cls.LOCAL_HOSTS
-            if not (parsed_public_url.scheme == "https" or local) or not parsed_public_url.netloc:
-                raise RuntimeError("MCP_PUBLIC_URL must be an HTTPS URL, or HTTP on localhost.")
+            refuse(
+                not (parsed_public_url.scheme == "https" or local) or not parsed_public_url.netloc,
+                "MCP_PUBLIC_URL must be an HTTPS URL, or HTTP on localhost.",
+            )
         starter_pack_url = os.getenv("LUNAVISIA_STARTER_PACK_URL", "").strip()
-        if starter_pack_url and urlparse(starter_pack_url).scheme not in {"http", "https"}:
-            raise RuntimeError("LUNAVISIA_STARTER_PACK_URL must be an HTTP(S) URL, or blank.")
+        refuse(
+            starter_pack_url and urlparse(starter_pack_url).scheme not in {"http", "https"},
+            "LUNAVISIA_STARTER_PACK_URL must be an HTTP(S) URL, or blank.",
+        )
         return cls(
             mcp_public_url=mcp_public_url,
             starter_pack_url=starter_pack_url,

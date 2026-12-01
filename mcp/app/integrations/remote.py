@@ -102,22 +102,30 @@ class ImageSourceResolver:
                 self.validate_public_https_url(current)
                 with client.stream("GET", current) as response:
                     if response.is_redirect:
-                        if redirect_count == self.max_redirects:
-                            raise ValueError("image_url redirected too many times.")
-                        location = response.headers.get("location")
-                        if not location:
-                            raise ValueError("image_url returned an invalid redirect.")
-                        current = str(response.url.join(location))
+                        current = self._next_hop(response, redirect_count)
                         continue
-                    response.raise_for_status()
-                    if response.headers.get("content-type", "").casefold().startswith("text/html"):
-                        raise ValueError("image_url returned a web page, not an image file.")
-                    data = bytearray()
-                    for chunk in response.iter_bytes():
-                        data.extend(chunk)
-                        if len(data) > self.max_bytes:
-                            raise ValueError("Image content exceeds the 50 MiB limit.")
-                    if not data:
-                        raise ValueError("image_url returned an empty image.")
-                    return bytes(data), current
+                    return self._body(response), current
         raise ValueError("image_url could not be downloaded.")
+
+    def _next_hop(self, response: httpx.Response, redirect_count: int) -> str:
+        """Where a redirect points, once it is allowed."""
+        if redirect_count == self.max_redirects:
+            raise ValueError("image_url redirected too many times.")
+        location = response.headers.get("location")
+        if not location:
+            raise ValueError("image_url returned an invalid redirect.")
+        return str(response.url.join(location))
+
+    def _body(self, response: httpx.Response) -> bytes:
+        """The downloaded file, refused when it is a web page, too big, or empty."""
+        response.raise_for_status()
+        if response.headers.get("content-type", "").casefold().startswith("text/html"):
+            raise ValueError("image_url returned a web page, not an image file.")
+        data = bytearray()
+        for chunk in response.iter_bytes():
+            data.extend(chunk)
+            if len(data) > self.max_bytes:
+                raise ValueError("Image content exceeds the 50 MiB limit.")
+        if not data:
+            raise ValueError("image_url returned an empty image.")
+        return bytes(data)

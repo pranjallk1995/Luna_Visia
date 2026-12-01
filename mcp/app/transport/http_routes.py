@@ -289,6 +289,46 @@ class VisiaHTTPRoutes:
 
     COMPANION_FIELDS = ("status", "message", "name", "image_id", "public_url", "caption", "tags")
 
+    def _companion_endpoint(self, handler: Callable[[dict[str, Any]], Any]) -> Handler:
+        async def endpoint(request: Request):
+            if self.companion is None:
+                return JSONResponse(
+                    {"error": "Companion uploads are off; set LUNAVISIA_COMPANION_TOKEN in Luna Visia."},
+                    status_code=503,
+                )
+            rejection = self.companion.rejection(request)
+            if rejection is not None:
+                return rejection
+            return await anyio.to_thread.run_sync(handler, await self.payload(request))
+
+        return endpoint
+
+    @staticmethod
+    def _name_for(payload: dict[str, Any], source: Any) -> str:
+        name = payload.get("name")
+        return name if isinstance(name, str) and name.strip() else source.suggested_name
+
+    def _store_companion_image(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if self.sources is None:
+            raise RuntimeError("Image sources are not configured.")
+        tags = payload.get("tags") or []
+        if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
+            raise ValueError("tags must be a list of strings.")
+        source = self.sources.resolve(payload.get("content_base64"), payload.get("image_url"), payload.get("file"))
+        visible = self.service.visible
+        stored = visible.upload(self._name_for(payload, source), source.data)
+        if tags:
+            stored = {**stored, **visible.update_metadata(stored["name"], MetadataChange(add_tags=tags))}
+        return {key: stored[key] for key in self.COMPANION_FIELDS if key in stored}
+
+    def _store_hidden_image(self, payload: dict[str, Any]) -> dict[str, Any]:
+        # Write-only: what was stored and its caption, never a link or the image itself.
+        source = self.sources.resolve(payload.get("content_base64"), None, None) if self.sources else None
+        if source is None:
+            raise RuntimeError("Image sources are not configured.")
+        stored = self.service.visible.add_hidden(self._name_for(payload, source), source.data, payload.get("tags") or [])
+        return {key: stored[key] for key in ("status", "message", "name", "caption", "tags") if key in stored}
+
     def _register_companion_images(self) -> None:
         """Let Luna Vita, Vibia, and Lumia store an image, or tag the images they use.
 
@@ -298,56 +338,15 @@ class VisiaHTTPRoutes:
         The tags route takes {"image_ids": [...], "tags": [...]} and adds the tags
         to each image, so every image another app uses carries that app's name.
         """
+        companion = self._companion_endpoint
         visible = self.service.visible
-
-        def store(payload: dict[str, Any]) -> dict[str, Any]:
-            if self.sources is None:
-                raise RuntimeError("Image sources are not configured.")
-            tags = payload.get("tags") or []
-            if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
-                raise ValueError("tags must be a list of strings.")
-            source = self.sources.resolve(
-                payload.get("content_base64"), payload.get("image_url"), payload.get("file")
-            )
-            name = payload.get("name")
-            if not isinstance(name, str) or not name.strip():
-                name = source.suggested_name
-            stored = visible.upload(name, source.data)
-            if tags:
-                stored = {**stored, **visible.update_metadata(stored["name"], MetadataChange(add_tags=tags))}
-            return {key: stored[key] for key in self.COMPANION_FIELDS if key in stored}
-
-        def companion(handler: Callable[[dict[str, Any]], Any]) -> Handler:
-            async def endpoint(request: Request):
-                if self.companion is None:
-                    return JSONResponse(
-                        {"error": "Companion uploads are off; set LUNAVISIA_COMPANION_TOKEN in Luna Visia."},
-                        status_code=503,
-                    )
-                rejection = self.companion.rejection(request)
-                if rejection is not None:
-                    return rejection
-                return await anyio.to_thread.run_sync(handler, await self.payload(request))
-
-            return endpoint
 
         def tag(payload: dict[str, Any]) -> dict[str, Any]:
             return visible.tag_for_app(payload.get("image_ids"), payload.get("tags"))
 
-        def store_hidden(payload: dict[str, Any]) -> dict[str, Any]:
-            # Write-only: what was stored and its caption, never a link or the image itself.
-            source = self.sources.resolve(payload.get("content_base64"), None, None) if self.sources else None
-            if source is None:
-                raise RuntimeError("Image sources are not configured.")
-            name = payload.get("name")
-            if not isinstance(name, str) or not name.strip():
-                name = source.suggested_name
-            stored = self.service.visible.add_hidden(name, source.data, payload.get("tags") or [])
-            return {key: stored[key] for key in ("status", "message", "name", "caption", "tags") if key in stored}
-
-        self.route("POST", "/api/companion/images", companion(store), 201)
+        self.route("POST", "/api/companion/images", companion(self._store_companion_image), 201)
         # Luna Socia saves the owner's chat pictures into the Hidden Vault; nothing reads them back this way.
-        self.route("POST", "/api/companion/hidden-images", companion(store_hidden), 201)
+        self.route("POST", "/api/companion/hidden-images", companion(self._store_hidden_image), 201)
         # Every app tags the Visia images it uses with its name, so Visia shows who uses what.
         self.route("POST", "/api/companion/images/tags", companion(tag))
 
