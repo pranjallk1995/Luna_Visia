@@ -6,6 +6,7 @@ import { displayName, messageOf, normalizedTag, readableName, sizeLabel, splitNa
 import { useModal } from "./Dialog";
 import type { CardAction } from "./ImageCard";
 import { useToast } from "./Toasts";
+import { focusOnMount } from "../focus";
 
 type EditableProps = {
   label: string;
@@ -54,7 +55,7 @@ function EditableText({ label, value, shown, maxLength, placeholder, save }: Edi
         <input
           className="lv-input"
           aria-label={label}
-          autoFocus
+          ref={focusOnMount}
           value={draft}
           maxLength={maxLength}
           placeholder={placeholder}
@@ -137,7 +138,7 @@ function TagEditor({ image, maxTags, actions }: TagsProps) {
           <input
             className="lv-input"
             aria-label="New tag"
-            autoFocus
+            ref={focusOnMount}
             placeholder="Tag name"
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
@@ -216,6 +217,7 @@ export function PreviewDialog({ image, position, total, next, section, settings,
       <div className="lv-viewer-body">
         <div
           className="lv-stage"
+          role="presentation"
           onClick={(event) => {
             if (event.target === event.currentTarget) onClose();
           }}

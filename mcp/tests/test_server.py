@@ -35,7 +35,17 @@ from app.integrations.remote import ImageSourceResolver
 from app.services.application import VisiaService
 
 
-class ServerTestCase(unittest.TestCase):
+class ServerTestCaseHelpers:
+    """Helpers the test cases below share."""
+
+    def resolver(self) -> ImageSourceResolver:
+        return ImageSourceResolver(self.service.visible.decoder, 1024 * 1024, 3)
+
+    def client(self) -> TestClient:
+        return TestClient(self.server.streamable_http_app())
+
+
+class ServerTestCase(ServerTestCaseHelpers, unittest.TestCase):
     """Register the real adapters over an in-memory service graph."""
 
     def setUp(self) -> None:
@@ -82,15 +92,9 @@ class ServerTestCase(unittest.TestCase):
         self.temp.cleanup()
         self.downloads_temp.cleanup()
 
-    def resolver(self) -> ImageSourceResolver:
-        return ImageSourceResolver(self.service.visible.decoder, 1024 * 1024, 3)
-
     def call(self, tool_name: str, arguments: dict):
         tool = self.server._tool_manager.get_tool(tool_name)
         return asyncio.run(tool.run(arguments))
-
-    def client(self) -> TestClient:
-        return TestClient(self.server.streamable_http_app())
 
 
 class MCPToolTests(ServerTestCase):

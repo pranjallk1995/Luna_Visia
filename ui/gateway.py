@@ -33,6 +33,7 @@ from hidden_pin import LOCKED, HiddenPin
 from images import ImageFiles
 from sso import CURRENT_USER, LunaSingleSignOn, send_user, signed_in_user
 
+IMAGE_NOT_FOUND = "Image not found."
 NAME = r"[^/]+"
 # The backend routes the browser app may reach, as (method, path pattern).
 PROXIED_ROUTES = tuple(
@@ -196,7 +197,7 @@ class UIGateway:
         try:
             data = await anyio.to_thread.run_sync(self.files.thumbnail, name)
         except (OSError, UnidentifiedImageError):
-            return JSONResponse({"error": "Image not found."}, status_code=404)
+            return JSONResponse({"error": IMAGE_NOT_FOUND}, status_code=404)
         return Response(data, media_type="image/webp", headers={"Cache-Control": UIConfig.IMMUTABLE_CACHE_CONTROL})
 
     async def file(self, request: Request) -> Response:
@@ -204,7 +205,7 @@ class UIGateway:
         try:
             path = self.files.path(request.path_params["name"])
         except FileNotFoundError:
-            return JSONResponse({"error": "Image not found."}, status_code=404)
+            return JSONResponse({"error": IMAGE_NOT_FOUND}, status_code=404)
         download = request.query_params.get("download")
         serve = partial(FileResponse, path, headers={"Cache-Control": UIConfig.IMMUTABLE_CACHE_CONTROL})
         return serve(filename=download) if download else serve()
@@ -291,7 +292,7 @@ class UIGateway:
                     return JSONResponse({"error": UNAVAILABLE}, status_code=502)
                 hidden = True
             if hidden and not unlocked:
-                return JSONResponse({"error": "Image not found."}, status_code=404)
+                return JSONResponse({"error": IMAGE_NOT_FOUND}, status_code=404)
             response = await handler(request)
             if hidden:
                 response.headers["Cache-Control"] = "private, no-store"

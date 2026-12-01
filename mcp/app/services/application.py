@@ -26,6 +26,9 @@ from app.data.storage import ImageStorage
 from app.services.uploads import UploadLinkStore
 from app.integrations.vision import OllamaVisionAnalyzer
 
+NAMES_NOT_STRINGS = "Every image name must be a string."
+NO_IMAGE_NAMES = "Provide at least one image name."
+
 
 # The compact view of an image returned to LLM clients when listing or searching.
 SUMMARY_FIELDS = (
@@ -41,7 +44,7 @@ def summarize(row: Row, fields: tuple[str, ...] = SUMMARY_FIELDS) -> Row:
     return {key: row[key] for key in fields if key in row}
 
 
-def page(items: list[Row], total: int, limit: int, offset: int) -> dict[str, Any]:
+def page(items: list[Row], total: int, offset: int) -> dict[str, Any]:
     """Wrap one page of results with the offset of the next page, if any."""
     next_offset = offset + len(items)
     return {
@@ -311,7 +314,7 @@ class ImageCollectionService:
 
     def remove_many(self, names: list[str]) -> dict[str, Any]:
         """Delete many images in this collection, reporting each failure instead of stopping."""
-        clean_names = unique_names(names, "Provide at least one image name.")
+        clean_names = unique_names(names, NO_IMAGE_NAMES)
         return self._apply_batch(
             [(name, lambda name=name: self.remove(name)["removed_name"]) for name in clean_names],
             "removed",
@@ -323,7 +326,7 @@ class VisibleImageService(ImageCollectionService):
 
     HIDDEN = False
     WRONG_COLLECTION_MESSAGE = "Hidden images require authentication."
-    RENAME_STEM_PATTERN = re.compile(r"[A-Za-z0-9_]+")
+    RENAME_STEM_PATTERN = re.compile(r"\w+", re.ASCII)
 
     def __init__(
         self,
@@ -572,16 +575,15 @@ class VisibleImageService(ImageCollectionService):
             rows = self.list()
             limit, offset = min(max(limit, 1), max_limit), max(offset, 0)
             selected = rows[offset : offset + limit]
-            return page([self._describe(row, detail) for row in selected], len(rows), limit, offset)
+            return page([self._describe(row, detail) for row in selected], len(rows), offset)
         if any(not isinstance(name, str) for name in names):
-            raise ValueError("Every image name must be a string.")
-        clean_names = unique_names(names, "Provide at least one image name.")
+            raise ValueError(NAMES_NOT_STRINGS)
+        clean_names = unique_names(names, NO_IMAGE_NAMES)
         if len(clean_names) > max_limit:
             raise ValueError(f"Request metadata for at most {max_limit} images at a time.")
         rows = [self.images.get(name, hidden=False) for name in clean_names]
         result = page(
             [self._describe(row, detail) for row in rows if row is not None],
-            len(clean_names),
             len(clean_names),
             0,
         )
@@ -663,7 +665,7 @@ class VisibleImageService(ImageCollectionService):
         """Return one page of compact image summaries, newest first."""
         rows = self.list()
         limit, offset = min(max(limit, 1), max_limit), max(offset, 0)
-        return page([summarize(row) for row in rows[offset : offset + limit]], len(rows), limit, offset)
+        return page([summarize(row) for row in rows[offset : offset + limit]], len(rows), offset)
 
     def set_favorite(self, names: list[str], favorite: bool) -> dict[str, Any]:
         """Add visible images to Favorites or remove them."""
@@ -699,8 +701,8 @@ class VisibleImageService(ImageCollectionService):
         max_images = max_images or self.max_fetch_images
         max_bytes = max_bytes or self.max_fetch_bytes
         if isinstance(names, list) and any(not isinstance(name, str) for name in names):
-            raise ValueError("Every image name must be a string.")
-        clean_names = unique_names(names, "Provide at least one image name.")
+            raise ValueError(NAMES_NOT_STRINGS)
+        clean_names = unique_names(names, NO_IMAGE_NAMES)
         if len(clean_names) > max_images:
             raise ValueError(f"Fetch at most {max_images} images at a time.")
         paths = [self.path(name) for name in clean_names]
@@ -756,8 +758,8 @@ class ImagePreviewService:
 
     def preview(self, names: list[str]) -> PreviewResult:
         if isinstance(names, list) and any(not isinstance(name, str) for name in names):
-            raise ValueError("Every image name must be a string.")
-        clean_names = unique_names(names, "Provide at least one image name.")
+            raise ValueError(NAMES_NOT_STRINGS)
+        clean_names = unique_names(names, NO_IMAGE_NAMES)
         if len(clean_names) > self.max_images:
             raise ValueError(
                 f"Preview at most {self.max_images} images at a time; "
