@@ -154,6 +154,23 @@ class ImageIndexer:
         )
         return self.images.upsert(record, self.urls.base_url())
 
+    def _is_current(self, existing: Row | None, data: bytes) -> bool:
+        """Whether a record was made from these bytes by the current model."""
+        return bool(
+            existing
+            and existing["content_sha256"] == hashlib.sha256(data).hexdigest()
+            and existing["analysis_model"] == self.analyzer.model
+        )
+
+    def _embed_current(self, name: str, data: bytes, existing: Row, embedded: list[str]) -> str | None:
+        """Embed a current record again if its embedding is stale; the GPU's error when it is unavailable."""
+        try:
+            if self._embed_if_stale(name, data, existing):
+                embedded.append(name)
+        except EmbeddingUnavailableError as error:
+            return str(error)
+        return None
+
     def _tag_ai_generated(self, name: str, data: bytes, existing: Row) -> bool:
         """Add the ``ai info`` tag to a current record whose file says it is AI-generated."""
         if self.AI_INFO_TAG in existing["tags"] or not self.inspector.is_ai_generated(data):
@@ -189,20 +206,11 @@ class ImageIndexer:
         for path in self.storage.image_files():
             data = path.read_bytes()
             existing = indexed.get(path.name)
-            if (
-                existing
-                and existing["content_sha256"] == hashlib.sha256(data).hexdigest()
-                and existing["analysis_model"] == self.analyzer.model
-            ):
+            if self._is_current(existing, data):
                 skipped += 1
                 if self._tag_ai_generated(path.name, data, existing):
                     ai_tagged.append(path.name)
-                if embedding_error is None:
-                    try:
-                        if self._embed_if_stale(path.name, data, existing):
-                            embedded.append(path.name)
-                    except EmbeddingUnavailableError as error:
-                        embedding_error = str(error)
+                embedding_error = embedding_error or self._embed_current(path.name, data, existing, embedded)
                 continue
             modified = bool(existing) and self.AI_MODIFIED_TAG in existing["tags"]
             self.store(path.name, data, self.analyze(data, modified))
