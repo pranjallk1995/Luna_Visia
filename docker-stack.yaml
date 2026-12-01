@@ -1,0 +1,111 @@
+# Luna Visia as a Docker Swarm stack: what ./Luna_Sentia/luna.sh start deploys when Swarm is on.
+#
+# The page runs twice, a master (luna-visia-ui) and a backup (luna-visia-ui-backup): Sentia's proxy sends every
+# request to the master and falls over to the backup only while the master is down or being replaced, so
+# updating Visia never shows an error page.
+# The backend (luna-visia-mcp) runs once: it captions and searches images on the GPU, and a second would load SigLIP twice. An update starts the new one first and
+# stops the old one when the new one is healthy (a few seconds of overlap), and rolls back if it never is.
+#
+# Ports are the proxy's (127.0.0.1:18505 for the page, 18005 for the MCP server): Swarm can only publish on
+# every interface, so the stack publishes none. docker-compose.yaml still serves ./luna.sh start --watch.
+# The GPU: Docker's default runtime is nvidia, and NVIDIA_VISIBLE_DEVICES asks it for the GPU, as gpus: all did;
+# a Swarm GPU resource would let only one service hold this machine's one GPU.
+
+x-update: &update
+  update_config:
+    order: start-first
+    failure_action: rollback
+    monitor: 30s
+  rollback_config:
+    order: start-first
+  restart_policy:
+    condition: any
+    delay: 5s
+
+x-ui: &ui
+  image: ghcr.io/pranjallk1995/luna-visia-ui:${LUNA_IMAGE_TAG:-v2.2.0}
+  working_dir: /workspace/ui
+  environment:
+    IMAGE_DIR: /data/images
+    LUNA_SSO_INTERNAL_URL: ${LUNA_SSO_INTERNAL_URL:-http://luna-sentia-auth:8000}
+    LUNA_SSO_URL: ${LUNA_SSO_URL:-http://localhost:19001}
+    LUNAVISIA_ALLOWED_EMAILS: ${LUNAVISIA_ALLOWED_EMAILS:-}
+    LUNAVISIA_API_TOKEN: ${LUNAVISIA_API_TOKEN:-lunavisia-dev-token-for-localhost-only}
+    LUNAVISIA_API_URL: http://luna-visia-mcp:8000
+  volumes:
+    - image_data:/data/images:ro
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/health', timeout=2)"]
+    interval: 10s
+    timeout: 5s
+    retries: 5
+    start_period: 10s
+
+services:
+  mcp:
+    image: ghcr.io/pranjallk1995/luna-visia-mcp:${LUNA_IMAGE_TAG:-v2.2.0}
+    working_dir: /workspace/mcp
+    environment:
+      DATABASE_URL: postgresql://lunavisia:${POSTGRES_PASSWORD:-lunavisia-dev}@luna-sentia-db:5432/lunavisia
+      IMAGE_DIR: /data/images
+      LUNA_SSO_INTERNAL_URL: ${LUNA_SSO_INTERNAL_URL:-http://luna-sentia-auth:8000}
+      LUNA_SSO_URL: ${LUNA_SSO_URL:-http://localhost:19001}
+      LUNAVISIA_API_TOKEN: ${LUNAVISIA_API_TOKEN:-lunavisia-dev-token-for-localhost-only}
+      LUNAVISIA_COMPANION_TOKEN: ${LUNAVISIA_COMPANION_TOKEN:-lunavisia-companion-dev-token-for-localhost-only}
+      LUNAVISIA_PUBLIC_BASE_URL: ${LUNAVISIA_PUBLIC_BASE_URL}
+      LUNAVISIA_STARTER_PACK_URL: ${LUNAVISIA_STARTER_PACK_URL-https://github.com/pranjallk1995/Luna_Visia/releases/download/starter-pack-v1/luna-visia-starter-pack.zip}
+      MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-http://localhost:18005}
+      OLLAMA_URL: ${OLLAMA_URL:-http://luna-sentia-ollama:11434}
+      UI_PUBLIC_URL: ${UI_PUBLIC_URL:-http://localhost:18505}
+      VISION_MODEL: ${VISION_MODEL:-huihui_ai/qwen3-vl-abliterated:8b-instruct}
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    volumes:
+      - image_data:/data/images
+      - download_data:/data/downloads
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      sentia_network:
+        aliases: [luna-visia-mcp]
+    deploy:
+      replicas: 1
+      <<: *update
+
+  # The master: every request goes here while it is healthy.
+  ui:
+    <<: *ui
+    networks:
+      sentia_network:
+        aliases: [luna-visia-ui]
+    deploy:
+      replicas: 1
+      <<: *update
+
+  # The backup: the same page, serving only while the master is down or being replaced.
+  ui-backup:
+    <<: *ui
+    networks:
+      sentia_network:
+        aliases: [luna-visia-ui-backup]
+    deploy:
+      replicas: 1
+      <<: *update
+
+networks:
+  sentia_network:
+    external: true
+    name: luna_sentia_network
+
+# The volumes Compose made, with their data: the stack uses them as they are.
+volumes:
+  download_data:
+    external: true
+    name: luna_visia_download_data
+  image_data:
+    external: true
+    name: luna_visia_image_data
