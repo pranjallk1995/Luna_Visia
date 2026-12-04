@@ -117,6 +117,8 @@ class AppConfig:
     mcp_public_url: str = ""
     # Where a fresh install downloads its starter images ("" = start with an empty gallery).
     starter_pack_url: str = ""
+    # Luna Sentia's image model, which draws new images on this machine ("" = off).
+    imagegen_url: str = "http://luna-sentia-imagegen:8000"
 
     @classmethod
     def from_env(cls) -> "AppConfig":
@@ -164,7 +166,13 @@ class AppConfig:
             starter_pack_url and urlparse(starter_pack_url).scheme not in {"http", "https"},
             "LUNAVISIA_STARTER_PACK_URL must be an HTTP(S) URL, or blank.",
         )
+        imagegen_url = os.getenv("SENTIA_IMAGEGEN_URL", cls.imagegen_url).strip().rstrip("/")
+        refuse(
+            imagegen_url and urlparse(imagegen_url).scheme not in {"http", "https"},
+            "SENTIA_IMAGEGEN_URL must be an HTTP(S) URL, or blank to turn local pictures off.",
+        )
         return cls(
+            imagegen_url=imagegen_url,
             mcp_public_url=mcp_public_url,
             starter_pack_url=starter_pack_url,
             image_dir=image_dir,

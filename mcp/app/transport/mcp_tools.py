@@ -412,6 +412,28 @@ class VisiaMCPTools:
             return await offload(upload, name, content_base64)
 
         @server.tool()
+        async def draw_image(
+            prompt: str, shape: Literal["landscape", "square", "portrait"] = "landscape", name: str | None = None
+        ) -> dict[str, Any]:
+            """Have Luna's own image model (on Luna Sentia, this machine's GPU) draw a new image for the library.
+
+            Use it when the user asks for an image drawn locally, or wants a new image
+            and you cannot generate images yourself. prompt describes the picture in
+            detail; shape is landscape (3:2), square or portrait (2:3); name is the
+            file name to store it under (else words from the prompt). It draws in
+            the background, in one to four minutes, then is added like an upload:
+            captioned, tagged and searchable. Tell the user it is being drawn;
+            get_image_drawing says how it is going and gives the stored image.
+            """
+            return await offload(visible.draw, prompt, shape, name)
+
+        @server.tool()
+        def get_image_drawing(drawing_id: str) -> dict[str, Any]:
+            """How a draw_image drawing is going: queued, reading, drawing, storing,
+            done (with the stored image under result) or failed (with error)."""
+            return visible.drawing(drawing_id)
+
+        @server.tool()
         def create_upload_link(name: str, replace: bool = False) -> dict[str, Any]:
             """Create a single-use HTTPS link for uploading a local image file.
 

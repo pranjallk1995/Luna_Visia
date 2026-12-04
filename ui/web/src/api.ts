@@ -96,6 +96,17 @@ export function downloadImages(names: string[]) {
 export const uploadImage = (name: string, contentBase64: string) =>
   post<ImageRecord>("/api/images", { name, content_base64: contentBase64 });
 
+export type DrawingShape = "landscape" | "square" | "portrait";
+export type DrawingAvailability = { available: boolean; reason: string };
+export type Drawing = { id: string; subject: string; status: string; error: string; seconds: number; result?: { name?: string } | null };
+
+/** Luna Sentia's image model draws a new image in the background; these start and follow it. */
+export const drawings = {
+  availability: () => request<DrawingAvailability>("/api/drawings"),
+  start: (prompt: string, shape: DrawingShape) => post<Drawing>("/api/drawings", { prompt, shape }),
+  get: (id: string) => request<Drawing>(`/api/drawings/${id}`),
+};
+
 export function useSession() {
   return useQuery({
     queryKey: ["session"],

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useSession, type Section, type Session } from "./api";
 import { Gallery } from "./components/Gallery";
 import { HiddenGate } from "./components/HiddenGate";
+import { DrawButton } from "./components/DrawButton";
 import { UploadDialog } from "./components/UploadDialog";
 import { remember, remembered } from "./lib";
 import { useUploads } from "./uploads";
@@ -103,6 +104,7 @@ function Workspace({ session }: { session: Extract<Session, { status: "signed_in
           >
             <List size={18} />
           </button>
+          <DrawButton />
           <button className="lv-button lv-button-primary lv-header-main" type="button" onClick={() => setUploading(true)}>
             <Upload size={17} />
             Upload Images

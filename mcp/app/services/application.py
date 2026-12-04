@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 
 from app.core import tenancy
 from app.core.config import AppConfig
+from app.integrations.local_images import LocalDrawings, LocalImageModel
 from app.services.analysis_graph import ImageAnalysisGraph
 from app.services.downloads import DownloadStore, DownloadTicket
 from app.services.inspection import ImageInspector
@@ -356,12 +357,43 @@ class VisibleImageService(ImageCollectionService):
         max_fetch_images: int,
         max_fetch_bytes: int,
         showcase: ShowcaseSorter | None = None,
+        drawings: LocalDrawings | None = None,
     ) -> None:
         super().__init__(storage, images, rules, inspector, showcase)
         self.decoder = decoder
         self.indexer = indexer
         self.max_fetch_images = max_fetch_images
         self.max_fetch_bytes = max_fetch_bytes
+        self.drawings = drawings or LocalDrawings(LocalImageModel(""))
+
+    # The shapes a drawn image can take, as width / height.
+    DRAWING_SHAPES = {"landscape": 1.5, "square": 1.0, "portrait": 2 / 3}
+    PROMPT_MAX_LENGTH = 2_000
+    DRAWING_NAME_WORDS = 6
+
+    def drawing_availability(self) -> dict[str, Any]:
+        return self.drawings.availability()
+
+    def draw(self, prompt: str, shape: str = "landscape", name: str | None = None) -> dict[str, Any]:
+        """Have Luna Sentia's image model draw ``prompt`` in the background; once drawn it is added to the library
+        as an upload is (captioned, tagged, named from the prompt unless ``name`` is given)."""
+        prompt = (prompt or "").strip()
+        if not prompt:
+            raise ValueError("Describe the image to draw.")
+        if len(prompt) > self.PROMPT_MAX_LENGTH:
+            raise ValueError(f"Describe the image in at most {self.PROMPT_MAX_LENGTH} characters.")
+        if shape not in self.DRAWING_SHAPES:
+            raise ValueError(f"shape must be one of {', '.join(self.DRAWING_SHAPES)}.")
+        words = re.findall(r"[a-z0-9]+", prompt.casefold())[: self.DRAWING_NAME_WORDS]
+        requested = (name or "").strip() or "_".join(words or ["drawing"]) + ".png"
+        return self.drawings.start(prompt, prompt, lambda picture: self.upload(requested, picture),
+                                   self.DRAWING_SHAPES[shape])
+
+    def drawing(self, drawing_id: str) -> dict[str, Any]:
+        found = self.drawings.get(drawing_id)
+        if found is None:
+            raise FileNotFoundError("No such drawing; it may have finished a while ago.")
+        return found
 
     def ingest(self, name: str, content_base64: str, replace: bool = False) -> Row:
         """Create or replace an image from Base64 under exactly ``name``."""
@@ -1040,6 +1072,7 @@ class VisiaService:
             config.max_fetch_images,
             config.max_fetch_bytes,
             showcase,
+            LocalDrawings(LocalImageModel(config.imagegen_url)),
         )
         return cls(
             visible=visible,

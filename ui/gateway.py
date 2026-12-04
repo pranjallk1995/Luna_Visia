@@ -40,6 +40,9 @@ PROXIED_ROUTES = tuple(
     (method, re.compile(pattern))
     for method, pattern in (
         ("POST", r"/api/images"),
+        ("GET", r"/api/drawings"),
+        ("POST", r"/api/drawings"),
+        ("GET", r"/api/drawings/[0-9a-f]{32}"),
         ("POST", r"/api/images/(delete|metadata)"),
         ("DELETE", rf"/api/images/{NAME}"),
         ("POST", rf"/api/images/{NAME}/rename"),

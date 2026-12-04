@@ -204,6 +204,19 @@ class VisiaHTTPRoutes:
             )
             return {"status": "created", **created}
 
+        async def draw(request: Request):
+            """The UI's "Draw": Luna Sentia's image model draws it in the background, then it is added."""
+            payload = await self.payload(request)
+            return await anyio.to_thread.run_sync(
+                visible.draw, payload.get("prompt") or "", payload.get("shape") or "landscape"
+            )
+
+        async def drawing_availability(request: Request):
+            return await anyio.to_thread.run_sync(visible.drawing_availability)
+
+        def drawing(request: Request):
+            return visible.drawing(request.path_params["drawing_id"])
+
         def delete(request: Request):
             return visible.remove(self.name(request))
 
@@ -229,6 +242,9 @@ class VisiaHTTPRoutes:
         self.route("GET", "/api/metadata", metadata)
         self.route("GET", "/api/public/images/{name}", public_image)
         self.route("POST", "/api/images", upload, 201)
+        self.route("GET", "/api/drawings", drawing_availability)
+        self.route("POST", "/api/drawings", draw, 202)
+        self.route("GET", "/api/drawings/{drawing_id}", drawing)
         self.route("POST", "/api/images/delete", delete_many)
         self.route("POST", "/api/images/metadata", update_metadata_many)
         self.route("DELETE", "/api/images/{name}", delete)

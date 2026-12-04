@@ -1502,3 +1502,6 @@ html:has(.lv-viewer[open]) {
     bottom: calc(4.6rem + env(safe-area-inset-bottom));
   }
 }
+
+.lv-draw-note { margin: 0; color: var(--lv-muted); font-size: var(--luna-text-small); }
+.lv-draw-prompt { resize: vertical; min-height: 5.5rem; font: inherit; }
