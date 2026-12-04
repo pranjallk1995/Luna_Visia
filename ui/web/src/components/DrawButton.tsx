@@ -25,7 +25,10 @@ export function DrawButton() {
   const [open, setOpen] = useState(false);
   const [drawing, setDrawing] = useState<{ id: string; status: string } | null>(null);
   const availability = useQuery({ queryKey: ["drawing-availability"], queryFn: drawings.availability, enabled: open, staleTime: 30_000 });
-  const check = availability.data;
+  // A check that failed (an older backend without drawings, or one that is restarting) says so, not "Checking" forever.
+  const check = availability.isError
+    ? { available: false, reason: "Luna could not check its image model; reload the page, or try again in a minute." }
+    : availability.data;
 
   const start = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
