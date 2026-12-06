@@ -778,6 +778,17 @@ class HTTPRouteTests(ServerTestCase):
         self.assertEqual(response.content, (self.root / "one.png").read_bytes())
         self.assertEqual(response.headers["x-content-type-options"], "nosniff")
 
+    def test_public_image_route_serves_names_outside_latin_1(self) -> None:
+        with self.client() as client:
+            created = client.post(
+                "/api/images", json={"name": "Earth\u2019s.png", "content_base64": png_payload("navy")}
+            ).json()
+            response = client.get(f"/api/public/images/{created['image_id']}")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.headers["content-disposition"], "inline; filename*=utf-8''Earth%E2%80%99s.png"
+        )
+
     def test_upload_route_returns_created_metadata(self) -> None:
         with self.client() as client:
             response = client.post(

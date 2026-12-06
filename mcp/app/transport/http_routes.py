@@ -191,10 +191,9 @@ class VisiaHTTPRoutes:
                 path = visible.public_path(identifier)
             return FileResponse(
                 path,
-                headers={
-                    "Content-Disposition": f'inline; filename="{path.name}"',
-                    **self.PUBLIC_IMAGE_HEADERS,
-                },
+                filename=path.name,
+                content_disposition_type="inline",
+                headers=self.PUBLIC_IMAGE_HEADERS,
             )
 
         async def upload(request: Request):
