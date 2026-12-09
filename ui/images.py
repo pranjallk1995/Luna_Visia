@@ -7,9 +7,13 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageFile, ImageOps
 
 from config import UIConfig
+
+# Pictures saved from some phone apps and sites end a few bytes short (often just the JPEG's end marker).
+# Read them anyway rather than refusing the upload: the picture itself is whole.
+ImageFile.LOAD_TRUNCATED_IMAGES = True
 
 
 class ImageFiles:
