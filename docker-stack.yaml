@@ -23,7 +23,7 @@ x-update: &update
     delay: 5s
 
 x-ui: &ui
-  image: ghcr.io/pranjallk1995/luna-visia-ui:${LUNA_IMAGE_TAG:-v2.3.2}
+  image: ghcr.io/pranjallk1995/luna-visia-ui:${LUNA_IMAGE_TAG:-v2.3.3}
   working_dir: /workspace/ui
   environment:
     IMAGE_DIR: /data/images
@@ -43,7 +43,7 @@ x-ui: &ui
 
 services:
   mcp:
-    image: ghcr.io/pranjallk1995/luna-visia-mcp:${LUNA_IMAGE_TAG:-v2.3.2}
+    image: ghcr.io/pranjallk1995/luna-visia-mcp:${LUNA_IMAGE_TAG:-v2.3.3}
     working_dir: /workspace/mcp
     environment:
       DATABASE_URL: postgresql://lunavisia:${POSTGRES_PASSWORD:-lunavisia-dev}@luna-sentia-db:5432/lunavisia
